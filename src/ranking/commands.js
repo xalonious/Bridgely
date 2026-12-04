@@ -86,7 +86,7 @@ export function rankChoices(roles, action, search, heldPaths = null, authorizati
     authorization = null;
   }
   return roles
-    .filter((role) => isAssignableRole(role, roles))
+    .filter(isAssignableRole)
     .filter((role) => !authorization || canManageRole(authorization, role))
     .filter((role) => heldPaths === null || (action === "remove" ? heldPaths.has(role.path) : !heldPaths.has(role.path)))
     .filter((role) => role.displayName.toLowerCase().includes(search.toLowerCase()))

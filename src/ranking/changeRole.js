@@ -9,7 +9,7 @@ export function validateRoleChange({ authorization, membership, roleId, action }
     throw new RankingError("target_not_member", "That Roblox account is not a member of this group.");
   }
   const role = authorization.roles.find((item) => String(item.id) === String(roleId));
-  if (!isAssignableRole(role, authorization.roles)) {
+  if (!isAssignableRole(role)) {
     throw new RankingError("invalid_role", "That rank is no longer available.");
   }
   if (!canManageRole(authorization, role)) {

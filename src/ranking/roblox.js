@@ -1,4 +1,5 @@
 import { configureServer, fetchApi, isAnyErrorResponse } from "rozod";
+import { getGroupsGroupidRoles } from "rozod/endpoints/groupsv1";
 import { getUsersUserid } from "rozod/endpoints/usersv1";
 import {
   getCloudV2GroupsGroupId,
@@ -79,13 +80,19 @@ export async function getMembership(robloxId) {
   return membership;
 }
 
-let roleCache;
-export async function getGroupRoles({ fresh = false } = {}) {
-  const id = ensureConfigured();
-  if (!fresh && roleCache?.groupId === id && roleCache.expiresAt > Date.now()) {
-    return roleCache.roles;
-  }
+async function fetchBaseRoleId(id) {
+  const data = await request(getGroupsGroupidRoles, { groupId: Number(id) });
+  if (!Array.isArray(data?.roles)) throw new RobloxError("Roblox returned invalid role data.");
 
+  const baseRoles = data.roles.filter((role) => role?.isBase === true);
+  const baseRoleId = baseRoles[0]?.id;
+  if (baseRoles.length !== 1 || !Number.isSafeInteger(baseRoleId) || baseRoleId < 1) {
+    throw new RobloxError("Roblox did not identify the group's built-in Member role.");
+  }
+  return String(baseRoleId);
+}
+
+async function fetchCloudGroupRoles(id) {
   const roles = [];
   const seenTokens = new Set();
   let pageToken;
@@ -107,19 +114,30 @@ export async function getGroupRoles({ fresh = false } = {}) {
       typeof role.displayName !== "string")) {
     throw new RobloxError("Roblox returned invalid role data.");
   }
+  return roles;
+}
+
+let roleCache;
+export async function getGroupRoles({ fresh = false } = {}) {
+  const id = ensureConfigured();
+  if (!fresh && roleCache?.groupId === id && roleCache.expiresAt > Date.now()) {
+    return roleCache.roles;
+  }
+
+  const [cloudRoles, baseRoleId] = await Promise.all([
+    fetchCloudGroupRoles(id),
+    fetchBaseRoleId(id),
+  ]);
+  const roles = cloudRoles.map((role) => ({
+    ...role,
+    isBase: String(role.id) === baseRoleId,
+  }));
   roleCache = { groupId: id, roles, expiresAt: Date.now() + 60000 };
   return roles;
 }
 
-export function isAssignableRole(role, groupRoles = []) {
-  if (!role || role.assignable === false || role.rank === 0) return false;
-
-  const guestIndex = groupRoles.findIndex((item) => item.rank === 0);
-  const baseMember = guestIndex > 0 && groupRoles[guestIndex - 1].rank === 1
-    ? groupRoles[guestIndex - 1]
-    : null;
-  if (role.rank === 1 && !baseMember) return false;
-  return role.path !== baseMember?.path;
+export function isAssignableRole(role) {
+  return Boolean(role && !role.isBase && role.assignable !== false && role.rank !== 0);
 }
 
 export async function changeMemberRole(operation, membership, role) {
