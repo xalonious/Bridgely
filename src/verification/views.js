@@ -55,10 +55,7 @@ export function buildMethodSelection(ownerId) {
   };
 }
 
-export function buildUsernameModal(
-  ownerId,
-  method = VERIFICATION_METHODS.PROFILE_CODE
-) {
+export function buildUsernameModal(ownerId, action) {
   const username = new TextInputBuilder()
     .setCustomId("roblox_username")
     .setLabel("Roblox username")
@@ -68,9 +65,6 @@ export function buildUsernameModal(
     .setMaxLength(20)
     .setRequired(true);
 
-  const action = method === VERIFICATION_METHODS.GAME
-    ? "username-game"
-    : "username";
   return new ModalBuilder()
     .setCustomId(`bridgely:verify:${action}:${ownerId}`)
     .setTitle("🔎 Find Your Roblox Account")

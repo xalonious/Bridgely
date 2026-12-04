@@ -107,6 +107,9 @@ function createVerificationSession({
 
 async function privateReply(interaction, payload) {
   const response = typeof payload === "string" ? { content: payload } : payload;
+  if (interaction.deferred && !interaction.replied && interaction.ephemeral) {
+    return interaction.editReply(response);
+  }
   const privatePayload = { ...response, flags: MessageFlags.Ephemeral };
   if (interaction.replied || interaction.deferred) {
     return interaction.followUp(privatePayload);
@@ -125,7 +128,7 @@ function parseVerificationCustomId(customId) {
   if (value === "bridgely:verify:start") return { action: "start" };
 
   let match = value.match(
-    /^bridgely:verify:(method|username|username-game):(\d{17,20})$/
+    /^bridgely:verify:(method|username|username-game|username-direct):(\d{17,20})$/
   );
   if (match) return { action: match[1], ownerId: match[2] };
 
@@ -311,7 +314,11 @@ export async function startVerification(interaction, { ephemeral = true } = {}) 
     );
     return;
   }
-  if (pending) {
+  const gameVerificationEnabled = isGameVerificationEnabled();
+  if (
+    pending &&
+    (pending.verificationMethod !== VERIFICATION_METHODS.GAME || gameVerificationEnabled)
+  ) {
     await initialReply(
       interaction,
       pending.verificationMethod === VERIFICATION_METHODS.GAME
@@ -319,6 +326,12 @@ export async function startVerification(interaction, { ephemeral = true } = {}) 
         : buildProfileInstructions(pending),
       ephemeral
     );
+    return;
+  }
+
+  if (!gameVerificationEnabled) {
+    clearVerificationSession(pending);
+    await interaction.showModal(buildUsernameModal(interaction.user.id, "username-direct"));
     return;
   }
 
@@ -462,26 +475,16 @@ async function handleMethodSelection(interaction, parsed) {
   }
 
   const method = interaction.values[0];
-  if (method === VERIFICATION_METHODS.GAME) {
-    if (!isGameVerificationEnabled()) {
-      await privateReply(
-        interaction,
-        "Game verification has been disabled for this server. Please use the Roblox profile code method instead."
-      );
-      return;
-    }
-    await interaction.showModal(
-      buildUsernameModal(interaction.user.id, VERIFICATION_METHODS.GAME)
-    );
-    return;
-  }
-  if (method !== VERIFICATION_METHODS.PROFILE_CODE) {
+  if (method !== VERIFICATION_METHODS.PROFILE_CODE && method !== VERIFICATION_METHODS.GAME) {
     await privateReply(interaction, "That verification method is invalid.");
     return;
   }
-  await interaction.showModal(
-    buildUsernameModal(interaction.user.id, VERIFICATION_METHODS.PROFILE_CODE)
-  );
+
+  let action = "username-direct";
+  if (isGameVerificationEnabled()) {
+    action = method === VERIFICATION_METHODS.GAME ? "username-game" : "username";
+  }
+  await interaction.showModal(buildUsernameModal(interaction.user.id, action));
 }
 
 async function handleUsernameModal(interaction, parsed) {
@@ -490,25 +493,19 @@ async function handleUsernameModal(interaction, parsed) {
     return;
   }
 
-  await interaction.deferUpdate();
+  const gameRequested = parsed.action === "username-game";
+  const useGame = gameRequested && isGameVerificationEnabled();
+  if (parsed.action === "username-direct" || (gameRequested && !useGame)) {
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+  } else {
+    await interaction.deferUpdate();
+  }
   if (!await requireConfiguredGuild(interaction)) return;
 
   try {
-    const verificationMethod = parsed.action === "username-game"
+    const verificationMethod = useGame
       ? VERIFICATION_METHODS.GAME
       : VERIFICATION_METHODS.PROFILE_CODE;
-    if (
-      verificationMethod === VERIFICATION_METHODS.GAME &&
-      !isGameVerificationEnabled()
-    ) {
-      await interaction.editReply(
-        buildVerificationStatus(
-          "Game Verification Unavailable",
-          "Game verification was disabled while this prompt was open."
-        )
-      );
-      return;
-    }
     const existingLink = await findVerifiedDiscordUser(interaction);
     if (existingLink) {
       await interaction.editReply(
@@ -1031,8 +1028,10 @@ export async function handleVerificationInteraction(interaction) {
     } else if (parsed.action === "method" && interaction.isStringSelectMenu()) {
       await handleMethodSelection(interaction, parsed);
     } else if (
-      (parsed.action === "username" || parsed.action === "username-game") &&
-      interaction.isModalSubmit()
+      interaction.isModalSubmit() &&
+      (parsed.action === "username" ||
+        parsed.action === "username-game" ||
+        parsed.action === "username-direct")
     ) {
       await handleUsernameModal(interaction, parsed);
     } else if (parsed.action === "confirm" && interaction.isButton()) {
